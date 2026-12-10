@@ -1,0 +1,15 @@
+[Unit]
+Description=24/7 Telegram Multi-Channel Watcher (VPS Auto-Claimer & Crypto Offer Hunter)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/my_agent
+ExecStart=/opt/my_agent/.venv/bin/python -u /opt/my_agent/telegram_watcher.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

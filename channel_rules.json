@@ -1,0 +1,117 @@
+{
+  "settings": {
+    "auto_join_public_channels": true,
+    "join_delay_seconds": 14,
+    "has_foreign_kyc": false,
+    "default_min_offer_score": 7
+  },
+  "rules": [
+    {
+      "id": "vps_freevpsnow",
+      "enabled": true,
+      "channel": "@FreeVPSNow",
+      "description": "شکارچی VPS/RDP و تغییر خودکار رمز",
+      "filter": {
+        "regex": "(?:\\d{1,3}\\.){3}\\d{1,3}",
+        "exclude_keywords": ["expired", "sold out", "dead"]
+      },
+      "action": "rdp_auto_claim",
+      "params": {
+        "target": "me",
+        "auto_claim_password": true,
+        "try_smb_first": true,
+        "try_rdp_headless": true,
+        "verify_after_change": true
+      }
+    },
+    {
+      "id": "vps_vpsgiftcenter",
+      "enabled": true,
+      "channel": "@VPSGiftCenter",
+      "description": "شکارچی VPS/RDP و تغییر خودکار رمز",
+      "filter": {
+        "regex": "(?:\\d{1,3}\\.){3}\\d{1,3}",
+        "exclude_keywords": ["expired", "sold out", "dead"]
+      },
+      "action": "rdp_auto_claim",
+      "params": {
+        "target": "me",
+        "auto_claim_password": true,
+        "try_smb_first": true,
+        "try_rdp_headless": true,
+        "verify_after_change": true
+      }
+    },
+    {
+      "id": "vps_rdp404",
+      "enabled": true,
+      "channel": "@Rdp404",
+      "description": "شکارچی VPS/RDP و تغییر خودکار رمز",
+      "filter": {
+        "regex": "(?:\\d{1,3}\\.){3}\\d{1,3}",
+        "exclude_keywords": ["expired", "sold out", "dead"]
+      },
+      "action": "rdp_auto_claim",
+      "params": {
+        "target": "me",
+        "auto_claim_password": true,
+        "try_smb_first": true,
+        "try_rdp_headless": true,
+        "verify_after_change": true
+      }
+    },
+    {
+      "id": "vps_masterrdps",
+      "enabled": true,
+      "channel": "@MasterRDPs",
+      "description": "شکارچی VPS/RDP و تغییر خودکار رمز",
+      "filter": {
+        "regex": "(?:\\d{1,3}\\.){3}\\d{1,3}",
+        "exclude_keywords": ["expired", "sold out", "dead"]
+      },
+      "action": "rdp_auto_claim",
+      "params": {
+        "target": "me",
+        "auto_claim_password": true,
+        "try_smb_first": true,
+        "try_rdp_headless": true,
+        "verify_after_change": true
+      }
+    },
+    {
+      "id": "crypto_freeearningn24",
+      "enabled": true,
+      "channel": "@freeearningn24",
+      "description": "شکارچی آفر و ایردراپ کریپتو قابل انجام در ایران",
+      "filter": {
+        "min_length": 25,
+        "exclude_keywords": [
+          "binance",
+          "redpack",
+          "spin mela",
+          "bybit",
+          "bitget",
+          "gate.io",
+          "gate.com",
+          "coinbase",
+          "kraken",
+          "fomc",
+          "interest rate",
+          "bitcoin etf",
+          "cold wallet",
+          "proof dite deri",
+          "waithraw korci",
+          "10 taka kop"
+        ]
+      },
+      "action": "crypto_offer_eval",
+      "params": {
+        "target": "me",
+        "min_score": 7,
+        "has_foreign_kyc": false,
+        "extra_blocked_platforms": ["kucoin", "okx"],
+        "include_reply_context": true
+      }
+    }
+  ]
+}
