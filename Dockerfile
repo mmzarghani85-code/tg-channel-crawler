@@ -7,7 +7,7 @@ RUN apt-get update -y && \
     apt-get install -y --no-install-recommends \
       xvfb \
       xauth \
-      freerdp2-x11 \
+      freerdp3-x11 \
       xdotool \
       procps \
       bash \

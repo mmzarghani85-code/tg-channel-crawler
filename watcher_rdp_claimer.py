@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 # Matches boxed/emoji RDP posts:
@@ -156,6 +157,18 @@ def _is_port_open(ip: str, port: int, timeout: float = 1.5) -> bool:
         return False
 
 
+def _resolve_xfreerdp() -> tuple[str | None, str]:
+    """Finds xfreerdp3 or xfreerdp binary and returns (binary_path, compatible_tls_flag)."""
+    xfreerdp3 = shutil.which("xfreerdp3")
+    if xfreerdp3:
+        return xfreerdp3, "/tls:seclevel:0"
+    xfreerdp2 = shutil.which("xfreerdp")
+    if xfreerdp2:
+        flag = "/tls:seclevel:0" if "3" in Path(xfreerdp2).name else "/tls-seclevel:0"
+        return xfreerdp2, flag
+    return None, "/tls:seclevel:0"
+
+
 def _change_password_via_smb(cred: RdpCredential, new_password: str) -> tuple[bool, str]:
     """Sub-second Windows password change over SMB/SAMR (port 445) using impacket."""
     try:
@@ -190,7 +203,7 @@ def _change_password_via_smb(cred: RdpCredential, new_password: str) -> tuple[bo
 
 def _verify_rdp_auth(cred: RdpCredential, password_to_test: str) -> bool:
     """Checks whether xfreerdp +auth-only succeeds with the given password."""
-    xfreerdp_bin = shutil.which("xfreerdp") or shutil.which("xfreerdp3")
+    xfreerdp_bin, tls_flag = _resolve_xfreerdp()
     if not xfreerdp_bin:
         return False
     cmd = [
@@ -199,7 +212,7 @@ def _verify_rdp_auth(cred: RdpCredential, password_to_test: str) -> bool:
         f"/u:{cred.username}",
         f"/p:{password_to_test}",
         "/cert:ignore",
-        "/tls-seclevel:0",
+        tls_flag,
         "+auth-only",
         "/timeout:6000",
     ]
@@ -230,7 +243,7 @@ def _change_password_via_headless_rdp(
     verify_after: bool = True,
 ) -> tuple[bool, str]:
     """
-    Headless Linux RDP password changer using Xvfb + xfreerdp + xdotool.
+    Headless Linux RDP password changer using Xvfb + xfreerdp3/xfreerdp + xdotool.
     Connects without a monitor, waits for FreeRDP window, opens Run (Win+R),
     runs net user, and verifies login.
     """
@@ -243,11 +256,11 @@ def _change_password_via_headless_rdp(
     xvfb_run_bin = shutil.which("xvfb-run")
     xvfb_bin = shutil.which("Xvfb")
     xauth_bin = shutil.which("xauth")
-    xfreerdp_bin = shutil.which("xfreerdp") or shutil.which("xfreerdp3")
+    xfreerdp_bin, tls_flag = _resolve_xfreerdp()
     xdotool_bin = shutil.which("xdotool")
 
     if not ((xvfb_run_bin or xvfb_bin) and xfreerdp_bin and xdotool_bin):
-        return False, "پکیج‌های لینوکس نصب نیستند (نیازمند xvfb، xauth، freerdp2-x11، xdotool)"
+        return False, "پکیج‌های لینوکس نصب نیستند (نیازمند xvfb، xauth، freerdp3-x11، xdotool)"
 
     use_xvfb_run = bool(xvfb_run_bin and xauth_bin)
 
@@ -281,7 +294,7 @@ def _change_password_via_headless_rdp(
         "trap cleanup EXIT\n"
         f"{xvfb_setup_block}"
         f"{q_bin} {q_addr} {q_user} {q_pass} "
-        '/cert:ignore /tls-seclevel:0 /size:1024x768 /bpp:16 -wallpaper -themes +clipboard /timeout:8000 >"$LOG_FILE" 2>&1 &\n'
+        f'/cert:ignore {tls_flag} /size:1024x768 /bpp:16 -wallpaper -themes +clipboard /timeout:8000 >"$LOG_FILE" 2>&1 &\n'
         "RDP_PID=$!\n"
         'WIN_ID=""\n'
         "for i in $(seq 1 24); do\n"
@@ -290,6 +303,9 @@ def _change_password_via_headless_rdp(
         "    exit 2\n"
         "  fi\n"
         '  WIN_ID=$(xdotool search --onlyvisible --name "FreeRDP" 2>/dev/null | head -n 1 || true)\n'
+        '  if [ -z "$WIN_ID" ]; then\n'
+        '    WIN_ID=$(xdotool search --onlyvisible --class "xfreerdp" 2>/dev/null | head -n 1 || true)\n'
+        "  fi\n"
         '  if [ -n "$WIN_ID" ]; then\n'
         "    break\n"
         "  fi\n"
