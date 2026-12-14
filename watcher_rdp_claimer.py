@@ -82,7 +82,7 @@ def generate_strong_rdp_password(length: int = 16) -> str:
     upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
     lower = "abcdefghijkmnopqrstuvwxyz"
     digits = "23456789"
-    symbols = "!@#%_+="
+    symbols = "@#%_-+="
     alphabet = upper + lower + digits + symbols
 
     mandatory = [
@@ -199,6 +199,7 @@ def _verify_rdp_auth(cred: RdpCredential, password_to_test: str) -> bool:
         f"/u:{cred.username}",
         f"/p:{password_to_test}",
         "/cert:ignore",
+        "/tls-seclevel:0",
         "+auth-only",
         "/timeout:6000",
     ]
@@ -209,14 +210,29 @@ def _verify_rdp_auth(cred: RdpCredential, password_to_test: str) -> bool:
         return False
 
 
+def _format_freerdp_failure(raw_stderr: str) -> str:
+    cleaned = " ".join((raw_stderr or "").split()).strip()
+    upper = cleaned.upper()
+    if "AUTHENTICATION_FAILED" in upper or "LOGON_FAILURE" in upper or "0X00000005" in upper:
+        return "احراز هویت RDP رد شد (احتمالاً رمز قبلاً عوض شده یا نامعتبر است)"
+    if "TLS_CONNECT_FAILED" in upper:
+        return "خطای دست‌دهی TLS در اتصال RDP"
+    if "CONNECT_FAILED" in upper or "UNABLE TO CONNECT" in upper:
+        return "اتصال به پورت RDP برقرار نشد (سرور خاموش یا بسته است)"
+    if cleaned:
+        return f"احراز هویت/اتصال RDP ناموفق: {cleaned[:150]}"
+    return "احراز هویت RDP رد شد (احتمالاً کسی زودتر رمز را عوض کرده یا رمز منقضی است)"
+
+
 def _change_password_via_headless_rdp(
     cred: RdpCredential,
     new_password: str,
     verify_after: bool = True,
 ) -> tuple[bool, str]:
     """
-    Headless Linux RDP password changer using xvfb-run + xfreerdp + xdotool.
-    Connects without a monitor, opens Run (Win+R), runs net user, and verifies login.
+    Headless Linux RDP password changer using Xvfb + xfreerdp + xdotool.
+    Connects without a monitor, waits for FreeRDP window, opens Run (Win+R),
+    runs net user, and verifies login.
     """
     if sys.platform == "win32":
         return False, "حالت Headless Xvfb مخصوص سرور لینوکس است"
@@ -224,52 +240,96 @@ def _change_password_via_headless_rdp(
     if not _SAFE_USER_RE.match(cred.username):
         return False, f"فرمت نام کاربری ناامن رد شد: {cred.username}"
 
-    xvfb_bin = shutil.which("xvfb-run")
+    xvfb_run_bin = shutil.which("xvfb-run")
+    xvfb_bin = shutil.which("Xvfb")
+    xauth_bin = shutil.which("xauth")
     xfreerdp_bin = shutil.which("xfreerdp") or shutil.which("xfreerdp3")
     xdotool_bin = shutil.which("xdotool")
-    if not (xvfb_bin and xfreerdp_bin and xdotool_bin):
-        return False, "پکیج‌های لینوکس نصب نیستند (اجرای setup_server.sh: xvfb freerdp2-x11 xdotool)"
+
+    if not ((xvfb_run_bin or xvfb_bin) and xfreerdp_bin and xdotool_bin):
+        return False, "پکیج‌های لینوکس نصب نیستند (نیازمند xvfb، xauth، freerdp2-x11، xdotool)"
+
+    use_xvfb_run = bool(xvfb_run_bin and xauth_bin)
 
     q_bin = shlex.quote(xfreerdp_bin)
     q_addr = shlex.quote(f"/v:{cred.address}")
     q_user = shlex.quote(f"/u:{cred.username}")
     q_pass = shlex.quote(f"/p:{cred.password}")
-    cmd_to_type = f'cmd /c net user {cred.username} "{new_password}" && logoff'
+    cmd_to_type = f'cmd /c net user {cred.username} "{new_password}"'
     q_type = shlex.quote(cmd_to_type)
+
+    xvfb_setup_block = ""
+    if not use_xvfb_run:
+        xvfb_setup_block = (
+            "DISP_NUM=$((95 + RANDOM % 80))\n"
+            'Xvfb :${DISP_NUM} -screen 0 1024x768x16 -nolisten tcp >/dev/null 2>&1 &\n'
+            "XVFB_PID=$!\n"
+            "sleep 0.6\n"
+            'export DISPLAY=:${DISP_NUM}\n'
+        )
 
     bash_script = (
         "set -e\n"
+        'LOG_FILE=$(mktemp /tmp/freerdp_XXXXXX.log)\n'
+        'XVFB_PID=""\n'
+        'RDP_PID=""\n'
+        "cleanup() {\n"
+        '  [ -n "$RDP_PID" ] && kill "$RDP_PID" 2>/dev/null || true\n'
+        '  [ -n "$XVFB_PID" ] && kill "$XVFB_PID" 2>/dev/null || true\n'
+        '  rm -f "$LOG_FILE" 2>/dev/null || true\n'
+        "}\n"
+        "trap cleanup EXIT\n"
+        f"{xvfb_setup_block}"
         f"{q_bin} {q_addr} {q_user} {q_pass} "
-        "/cert:ignore /size:1024x768 /bpp:16 -wallpaper -themes +clipboard /timeout:8000 >/dev/null 2>&1 &\n"
+        '/cert:ignore /tls-seclevel:0 /size:1024x768 /bpp:16 -wallpaper -themes +clipboard /timeout:8000 >"$LOG_FILE" 2>&1 &\n'
         "RDP_PID=$!\n"
-        "sleep 7\n"
-        "if ! kill -0 $RDP_PID 2>/dev/null; then\n"
+        'WIN_ID=""\n'
+        "for i in $(seq 1 24); do\n"
+        '  if ! kill -0 "$RDP_PID" 2>/dev/null; then\n'
+        '    grep -E "ERRCONNECT|ERRINFO|Authentication|failed|error" "$LOG_FILE" | tail -n 3 >&2 || tail -n 3 "$LOG_FILE" >&2 || true\n'
+        "    exit 2\n"
+        "  fi\n"
+        '  WIN_ID=$(xdotool search --onlyvisible --name "FreeRDP" 2>/dev/null | head -n 1 || true)\n'
+        '  if [ -n "$WIN_ID" ]; then\n'
+        "    break\n"
+        "  fi\n"
+        "  sleep 0.5\n"
+        "done\n"
+        'if ! kill -0 "$RDP_PID" 2>/dev/null; then\n'
+        '  grep -E "ERRCONNECT|ERRINFO|Authentication|failed|error" "$LOG_FILE" | tail -n 3 >&2 || tail -n 3 "$LOG_FILE" >&2 || true\n'
         "  exit 2\n"
         "fi\n"
-        'WIN_ID=$(xdotool search --onlyvisible --name "FreeRDP" | head -n 1 || true)\n'
         'if [ -n "$WIN_ID" ]; then\n'
-        '  xdotool windowactivate --sync "$WIN_ID" || true\n'
+        '  xdotool windowactivate --sync "$WIN_ID" 2>/dev/null || true\n'
+        "  sleep 1.8\n"
+        '  xdotool mousemove --window "$WIN_ID" 512 384 click 1 2>/dev/null || true\n'
+        "  sleep 0.3\n"
         "fi\n"
+        "xdotool key --clearmodifiers Escape 2>/dev/null || true\n"
+        "sleep 0.3\n"
         "xdotool key --clearmodifiers --delay 80 Super_L+r\n"
         "sleep 1.2\n"
-        f"xdotool type --clearmodifiers --delay 35 -- {q_type}\n"
+        f"xdotool type --clearmodifiers --delay 25 -- {q_type}\n"
         "sleep 0.4\n"
-        "xdotool key Return\n"
-        "sleep 3.5\n"
-        "kill $RDP_PID 2>/dev/null || true\n"
+        "xdotool key --clearmodifiers Return\n"
+        "sleep 3.0\n"
     )
+
+    run_cmd = [xvfb_run_bin, "-a", "bash", "-c", bash_script] if use_xvfb_run else ["bash", "-c", bash_script]
 
     try:
         proc = subprocess.run(
-            [xvfb_bin, "-a", "bash", "-c", bash_script],
+            run_cmd,
             capture_output=True,
             text=True,
-            timeout=25,
+            timeout=32,
         )
         if proc.returncode == 2:
-            return False, "احراز هویت RDP رد شد (احتمالاً کسی زودتر رمز را عوض کرده یا رمز منقضی است)"
+            return False, _format_freerdp_failure(proc.stderr)
         if proc.returncode != 0:
-            return False, f"خروج غیرعادی Headless RDP با کد {proc.returncode}"
+            err_detail = " ".join((proc.stderr or proc.stdout or "").split()).strip()[:160]
+            suffix = f": {err_detail}" if err_detail else ""
+            return False, f"خروج غیرعادی Headless RDP با کد {proc.returncode}{suffix}"
     except subprocess.TimeoutExpired:
         return False, "تایم‌اوت Headless RDP (احتمالاً ویندوز هنوز در حال آماده‌سازی دسکتاپ است)"
     except Exception as exc:
@@ -303,6 +363,14 @@ def _claim_single_rdp_sync(
                 detail=detail,
             )
         errors.append(detail)
+        if "STATUS_LOGON_FAILURE" in detail or "STATUS_ACCOUNT_LOCKED_OUT" in detail:
+            return ClaimOutcome(
+                attempted=True,
+                changed=False,
+                method="none",
+                new_password="",
+                detail=f"{detail} (رمز قبلاً تغییر کرده و نامعتبر است)",
+            )
 
     if try_rdp_headless:
         if not _is_port_open(cred.ip, cred.port, timeout=2.0):

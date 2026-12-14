@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -6,8 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update -y && \
     apt-get install -y --no-install-recommends \
       xvfb \
+      xauth \
       freerdp2-x11 \
       xdotool \
+      procps \
       bash \
       ca-certificates && \
     rm -rf /var/lib/apt/lists/*
